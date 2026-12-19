@@ -1,0 +1,5 @@
+# Settings and thumbnail cache created at runtime
+DoujinViewer_data/
+
+# Build output (distribute via GitHub Releases)
+*.exe
