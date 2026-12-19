@@ -3,3 +3,6 @@ DoujinViewer_data/
 
 # Build output (distribute via GitHub Releases)
 *.exe
+
+# note article drafts
+note/
