@@ -256,10 +256,22 @@ namespace DoujinViewer
             { "rotate_ccw", new[] { "見開き全体を左に90°回転 (Shift+R)", "Rotate spread counter-clockwise (Shift+R)" } },
             { "rotate_page_cw", new[] { "このページだけ右に90°回転 (Ctrl+R)", "Rotate this page only clockwise (Ctrl+R)" } },
             { "rotate_page_ccw", new[] { "このページだけ左に90°回転 (Ctrl+Shift+R)", "Rotate this page only counter-clockwise (Ctrl+Shift+R)" } },
-            { "reset_btn", new[] { "リセット", "Reset" } },
-            { "reset_tip", new[] { "この本の綴じ方向・表示方式・回転・ページの位置を初期状態 (右開き・見開き 1, 2-3…・回転なし・ずれなし) に戻す", "Reset this book's direction, layout, rotation and page positions to the defaults (right to left, spread 1, 2-3…, no rotation, no shift)" } },
-            { "reset", new[] { "表示をリセット", "Reset view" } },
-            { "offset_reset", new[] { "このページの位置を元に戻す", "Reset this page's position" } },
+            { "reset_btn", new[] { "リセット ▾", "Reset ▾" } },
+            { "reset_btn_tip", new[] { "表示設定やページのずらしを初期状態に戻す", "Reset view settings or page shifts" } },
+            { "reset_all", new[] { "すべての表示設定をリセット", "Reset all view settings" } },
+            { "reset_all_tip", new[] { "この本の綴じ方向・表示方式・回転・ページのずらしを初期状態 (右開き・見開き 1, 2-3…・回転なし・ずらしなし) に戻す。Ctrl+Z で取り消せる", "Reset this book's direction, layout, rotation and page shifts to the defaults (right to left, spread 1, 2-3…, no rotation, no shift). Ctrl+Z undoes it" } },
+            { "reset_shift", new[] { "ページのずらしだけリセット", "Reset page shifts only" } },
+            { "reset_shift_tip", new[] { "この本のページのずらしをすべて解除する。綴じ方向・表示方式・回転はそのまま。Ctrl+Z で取り消せる", "Clear all page shifts in this book. Direction, layout and rotation stay as they are. Ctrl+Z undoes it" } },
+            { "offset_reset", new[] { "このページだけのずらしを解除", "Clear this page's own shift" } },
+            { "shift_btn", new[] { "位置合わせ ▾", "Alignment ▾" } },
+            { "shift_btn_tip", new[] { "見開きの左右のページのずれを直す", "Line up the two pages of a spread" } },
+            { "shift_how", new[] { "ページをドラッグするか、Ctrl+クリックで選んで矢印キー (Shift で10倍) でずらす。", "Drag a page, or Ctrl+click it and use the arrow keys (Shift for 10×)." } },
+            { "shift_scope", new[] { "ずらす範囲", "Apply shifts to" } },
+            { "shift_this", new[] { "この見開きだけ", "This spread only" } },
+            { "shift_all", new[] { "すべての見開き", "All spreads" } },
+            { "shift_scope_tip", new[] { "「すべての見開き」では、左側か右側のページをずらすと、すべての見開きの同じ側のページが同じだけずれる", "With \"All spreads\", shifting the left or right page moves the page on that side in every spread by the same amount" } },
+            { "undo", new[] { "↶ 元に戻す (Ctrl+Z)", "↶ Undo (Ctrl+Z)" } },
+            { "redo", new[] { "↷ やり直す (Ctrl+Y)", "↷ Redo (Ctrl+Y)" } },
             { "progress", new[] { "進捗バー", "Progress bar" } },
             { "progress_tip", new[] { "画面の右端に読み進めた割合を常に表示 (P)", "Always show reading progress at the right edge (P)" } },
             { "full", new[] { "全画面", "Full screen" } },
@@ -584,6 +596,7 @@ namespace DoujinViewer
         public bool GroupByCircle = false;
         public int ThumbSize = 1;        // 0 = 小, 1 = 中, 2 = 大
         public bool ShowProgress = false;
+        public bool ShiftAll = false;    // ページのずらしをすべての見開きに適用する
 
         static string FilePath { get { return Path.Combine(Paths.DataDir, "config.txt"); } }
 
@@ -615,6 +628,7 @@ namespace DoujinViewer
                         case "group": c.GroupByCircle = v == "1"; break;
                         case "thumb": int t; if (int.TryParse(v, out t) && t >= 0 && t <= 2) c.ThumbSize = t; break;
                         case "progress": c.ShowProgress = v == "1"; break;
+                        case "shiftall": c.ShiftAll = v == "1"; break;
                     }
                 }
             }
@@ -642,6 +656,7 @@ namespace DoujinViewer
                 sb.Append("group=").Append(GroupByCircle ? "1" : "0").Append('\n');
                 sb.Append("thumb=").Append(ThumbSize).Append('\n');
                 sb.Append("progress=").Append(ShowProgress ? "1" : "0").Append('\n');
+                sb.Append("shiftall=").Append(ShiftAll ? "1" : "0").Append('\n');
                 Paths.WriteAtomic(FilePath, sb.ToString());
             }
             catch (Exception ex) { Paths.Log(ex); }
@@ -659,6 +674,26 @@ namespace DoujinViewer
         // ページ番号 -> 表示位置のずれ (ページの高さを 1 とした割合)。裁断のずれを見開きで揃えるため
         public Dictionary<int, Vector> Off = new Dictionary<int, Vector>();
         public Vector GetOff(int page) { Vector v; return Off.TryGetValue(page, out v) ? v : new Vector(); }
+        // すべての見開きに共通のずれ。[0] = 画面の左側のページ, [1] = 右側のページ
+        public Vector[] Side = new Vector[2];
+        public bool HasShift { get { return Off.Count > 0 || Side[0] != new Vector() || Side[1] != new Vector(); } }
+        public string SideText()
+        {
+            if (Side[0] == new Vector() && Side[1] == new Vector()) return "";
+            var ci = CultureInfo.InvariantCulture;
+            return string.Join(":", new[] { Side[0].X, Side[0].Y, Side[1].X, Side[1].Y }.Select(d => d.ToString("0.#####", ci)));
+        }
+        public void ParseSide(string t)
+        {
+            Side = new Vector[2];
+            var a = t.Split(':');
+            if (a.Length != 4) return;
+            var ci = CultureInfo.InvariantCulture;
+            var d = new double[4];
+            for (int i = 0; i < 4; i++)
+                if (!double.TryParse(a[i], NumberStyles.Float, ci, out d[i]) || Math.Abs(d[i]) >= 1) return;
+            Side[0] = new Vector(d[0], d[1]); Side[1] = new Vector(d[2], d[3]);
+        }
         public string OffText()
         {
             var ci = CultureInfo.InvariantCulture;
@@ -703,6 +738,7 @@ namespace DoujinViewer
             foreach (var kv in Rot) b.Rot[kv.Key] = kv.Value;
             foreach (var kv in SRot) b.SRot[kv.Key] = kv.Value;
             foreach (var kv in Off) b.Off[kv.Key] = kv.Value;
+            b.Side = new[] { Side[0], Side[1] };
             return b;
         }
     }
@@ -730,6 +766,7 @@ namespace DoujinViewer
                     if (p.Length >= 5) b.ParseRot(p[4]);
                     if (p.Length >= 6) BookSettings.ParseRot(p[5], b.SRot);
                     if (p.Length >= 7) b.ParseOff(p[6]);
+                    if (p.Length >= 8) b.ParseSide(p[7]);
                     s.map[p[0]] = b;
                 }
             }
@@ -748,7 +785,7 @@ namespace DoujinViewer
             {
                 var sb = new StringBuilder();
                 foreach (var kv in map)
-                    sb.Append(kv.Key).Append('\t').Append(kv.Value.Dir).Append('\t').Append(kv.Value.Mode).Append('\t').Append(kv.Value.Page).Append('\t').Append(kv.Value.RotText()).Append('\t').Append(BookSettings.RotText(kv.Value.SRot)).Append('\t').Append(kv.Value.OffText()).Append('\n');
+                    sb.Append(kv.Key).Append('\t').Append(kv.Value.Dir).Append('\t').Append(kv.Value.Mode).Append('\t').Append(kv.Value.Page).Append('\t').Append(kv.Value.RotText()).Append('\t').Append(BookSettings.RotText(kv.Value.SRot)).Append('\t').Append(kv.Value.OffText()).Append('\t').Append(kv.Value.SideText()).Append('\n');
                 Paths.WriteAtomic(FilePath, sb.ToString());
             }
             catch (Exception ex) { Paths.Log(ex); }
@@ -1275,6 +1312,7 @@ namespace DoujinViewer
             <ControlTemplate.Triggers>
               <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='b' Property='Background' Value='#4A4A4A'/></Trigger>
               <Trigger Property='Tag' Value='on'><Setter TargetName='b' Property='Background' Value='#2D6CDF'/></Trigger>
+              <Trigger Property='IsEnabled' Value='False'><Setter TargetName='b' Property='Opacity' Value='0.4'/></Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
@@ -1358,6 +1396,30 @@ namespace DoujinViewer
       <Border Background='#2D6CDF'/>
     </Grid>
     <TextBlock x:Name='ViewerMsg' Grid.ColumnSpan='2' Foreground='#CCCCCC' FontSize='15' HorizontalAlignment='Center' VerticalAlignment='Center' TextWrapping='Wrap' Margin='40' IsHitTestVisible='False'/>
+    <Popup x:Name='ShiftPopup' StaysOpen='False' Placement='Top' AllowsTransparency='True' PopupAnimation='None'>
+      <Border Background='#2E2E2E' BorderBrush='#555555' BorderThickness='1' CornerRadius='4' Padding='14,12' Width='340' Margin='0,0,0,6'>
+        <StackPanel>
+          <TextBlock x:Name='LblShiftHow' Foreground='#BBBBBB' FontSize='12' TextWrapping='Wrap' Margin='0,0,0,12'/>
+          <TextBlock x:Name='LblShiftScope' Foreground='#DDDDDD' Margin='0,0,0,6'/>
+          <StackPanel Orientation='Horizontal'>
+            <Button x:Name='BtnShiftThis' Margin='0,0,4,0'/>
+            <Button x:Name='BtnShiftAll'/>
+          </StackPanel>
+          <StackPanel Orientation='Horizontal' Margin='0,14,0,0'>
+            <Button x:Name='BtnUndo' Margin='0,0,4,0'/>
+            <Button x:Name='BtnRedo'/>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Popup>
+    <Popup x:Name='ResetPopup' StaysOpen='False' Placement='Top' AllowsTransparency='True' PopupAnimation='None'>
+      <Border Background='#2E2E2E' BorderBrush='#555555' BorderThickness='1' CornerRadius='4' Padding='10' Margin='0,0,0,6'>
+        <StackPanel>
+          <Button x:Name='BtnResetShift' HorizontalContentAlignment='Left' Margin='0,0,0,4'/>
+          <Button x:Name='BtnResetAll' HorizontalContentAlignment='Left'/>
+        </StackPanel>
+      </Border>
+    </Popup>
     <Border x:Name='Bar' Grid.ColumnSpan='2' VerticalAlignment='Bottom' Background='#E6202020' Padding='8' Visibility='Collapsed'>
       <DockPanel LastChildFill='True'>
         <Button x:Name='BtnBack' DockPanel.Dock='Left'/>
@@ -1370,6 +1432,7 @@ namespace DoujinViewer
         <Button x:Name='BtnEven' DockPanel.Dock='Left'/>
         <Border DockPanel.Dock='Left' Width='12'/>
         <Button x:Name='BtnRot' DockPanel.Dock='Left'/>
+        <Button x:Name='BtnShift' DockPanel.Dock='Left'/>
         <Button x:Name='BtnReset' DockPanel.Dock='Left'/>
         <Button x:Name='BtnProgress' DockPanel.Dock='Left'/>
         <Button x:Name='BtnFull' DockPanel.Dock='Left'/>
@@ -1422,7 +1485,9 @@ namespace DoujinViewer
         ItemsControl bookGrid;
         Border bar;
         Slider pageSlider;
-        Popup settingsPopup;
+        Popup settingsPopup, shiftPopup, resetPopup;
+        TextBlock lblShiftHow, lblShiftScope;
+        Button btnShift, btnShiftThis, btnShiftAll, btnUndo, btnRedo, btnResetShift, btnResetAll;
         Button btnFolder, btnRefresh, btnSettings, btnSizeS, btnSizeM, btnSizeL, btnViewList, btnViewCircle;
         Button btnLangAuto, btnLangJa, btnLangEn, btnOrderCircle, btnOrderTitle;
         Button btnBack, btnRtl, btnLtr, btnSingle, btnOdd, btnEven, btnRot, btnReset, btnProgress, btnFull;
@@ -1460,6 +1525,18 @@ namespace DoujinViewer
         Point dragStart;
         Vector dragStartOff;
         bool dragging;
+
+        // ずらしの取り消し・やり直し。開いている本の中だけで有効
+        sealed class ShiftState
+        {
+            public Dictionary<int, Vector> Off;
+            public Vector[] Side;
+            public int Page;
+            public BookSettings Full; // 「すべての表示設定をリセット」の取り消し用。ずらし以外も戻す
+        }
+        readonly List<ShiftState> undoStack = new List<ShiftState>(), redoStack = new List<ShiftState>();
+        string lastNudgeTarget;
+        DateTime lastNudgeTime;
 
         T Find<T>(string name) where T : class { return (T)root.FindName(name); }
 
@@ -1530,6 +1607,19 @@ namespace DoujinViewer
             btnReset = Find<Button>("BtnReset");
             btnProgress = Find<Button>("BtnProgress");
             btnFull = Find<Button>("BtnFull");
+            shiftPopup = Find<Popup>("ShiftPopup");
+            resetPopup = Find<Popup>("ResetPopup");
+            lblShiftHow = Find<TextBlock>("LblShiftHow");
+            lblShiftScope = Find<TextBlock>("LblShiftScope");
+            btnShift = Find<Button>("BtnShift");
+            btnShiftThis = Find<Button>("BtnShiftThis");
+            btnShiftAll = Find<Button>("BtnShiftAll");
+            btnUndo = Find<Button>("BtnUndo");
+            btnRedo = Find<Button>("BtnRedo");
+            btnResetShift = Find<Button>("BtnResetShift");
+            btnResetAll = Find<Button>("BtnResetAll");
+            shiftPopup.PlacementTarget = btnShift;
+            resetPopup.PlacementTarget = btnReset;
 
             headerTpl = (DataTemplate)root.FindResource("HeaderTpl");
             ApplyThumbSize(false);
@@ -1551,7 +1641,7 @@ namespace DoujinViewer
             viewerResizeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
             viewerResizeTimer.Tick += (s, e) => { viewerResizeTimer.Stop(); ShowSpread(); };
             barTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2500) };
-            barTimer.Tick += (s, e) => { barTimer.Stop(); if (!bar.IsMouseOver) bar.Visibility = Visibility.Collapsed; };
+            barTimer.Tick += (s, e) => { barTimer.Stop(); if (!bar.IsMouseOver && !BarPopupOpen) bar.Visibility = Visibility.Collapsed; };
             cursorTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2000) };
             cursorTimer.Tick += (s, e) =>
             {
@@ -1608,7 +1698,16 @@ namespace DoujinViewer
             btnEven.Click += (s, e) => SetMode(2);
             btnFull.Click += (s, e) => ToggleFullScreen();
             btnRot.Click += (s, e) => RotateView(1);
-            btnReset.Click += (s, e) => ResetView();
+            WirePopup(btnShift, shiftPopup);
+            WirePopup(btnReset, resetPopup);
+            btnShiftThis.Click += (s, e) => SetShiftAll(false);
+            btnShiftAll.Click += (s, e) => SetShiftAll(true);
+            btnUndo.Click += (s, e) => UndoShift(true);
+            btnRedo.Click += (s, e) => UndoShift(false);
+            btnResetShift.Click += (s, e) => { resetPopup.IsOpen = false; ResetShifts(); };
+            btnResetAll.Click += (s, e) => { resetPopup.IsOpen = false; ResetView(); };
+            shiftPopup.Closed += (s, e) => ShowBarBriefly();
+            resetPopup.Closed += (s, e) => ShowBarBriefly();
             btnProgress.Click += (s, e) => ToggleProgress();
             pageSlider.ValueChanged += (s, e) =>
             {
@@ -1623,7 +1722,7 @@ namespace DoujinViewer
                 if (src == null) return;
                 dragStart = e.GetPosition(spreadView);
                 dragPage = PageAt(dragStart);
-                dragStartOff = dragPage >= 0 ? bs.GetOff(dragPage) : new Vector();
+                dragStartOff = dragPage >= 0 ? ShiftValue(dragPage) : new Vector();
                 dragging = false;
                 spreadView.CaptureMouse();
             };
@@ -1632,12 +1731,13 @@ namespace DoujinViewer
                 if (src == null || dragPage < 0 || e.LeftButton != MouseButtonState.Pressed || !spreadView.IsMouseCaptured) return;
                 var d = e.GetPosition(spreadView) - dragStart;
                 if (!dragging && d.Length < 6) return;
+                if (!dragging) { PushUndo(); lastNudgeTarget = null; }
                 dragging = true;
                 adjustPage = dragPage;
                 double h = spreadView.PageHeight;
                 if (h <= 0) return;
                 var v = spreadView.ToLocal(d);
-                SetOffset(dragPage, dragStartOff + new Vector(v.X / h, v.Y / h), false);
+                SetShift(dragPage, dragStartOff + new Vector(v.X / h, v.Y / h), false);
             };
             spreadView.MouseLeftButtonUp += (s, e) =>
             {
@@ -1663,7 +1763,7 @@ namespace DoujinViewer
             viewerView.PreviewMouseUp += (s, e) => { if (e.ChangedButton == MouseButton.XButton1) { e.Handled = true; BackToLibrary(); } };
             spreadView.MouseWheel += (s, e) => { if (e.Delta < 0) Next(); else Prev(); };
             viewerView.MouseMove += OnViewerMouseMove;
-            viewerView.MouseLeave += (s, e) => { if (!bar.IsMouseOver) bar.Visibility = Visibility.Collapsed; };
+            viewerView.MouseLeave += (s, e) => { if (!bar.IsMouseOver && !BarPopupOpen) bar.Visibility = Visibility.Collapsed; };
             viewerView.ContextMenuOpening += (s, e) => { viewerView.ContextMenu = BuildContextMenu(); };
             viewerView.ContextMenu = BuildContextMenu();
 
@@ -1719,7 +1819,16 @@ namespace DoujinViewer
             btnOdd.Content = L.T("odd"); Tip(btnOdd, "odd_tip");
             btnEven.Content = L.T("even"); Tip(btnEven, "even_tip");
             btnRot.Content = L.T("rotate"); Tip(btnRot, "rotate_tip");
-            btnReset.Content = L.T("reset_btn"); Tip(btnReset, "reset_tip");
+            btnReset.Content = L.T("reset_btn"); Tip(btnReset, "reset_btn_tip");
+            btnResetAll.Content = L.T("reset_all"); Tip(btnResetAll, "reset_all_tip");
+            btnResetShift.Content = L.T("reset_shift"); Tip(btnResetShift, "reset_shift_tip");
+            btnShift.Content = L.T("shift_btn"); Tip(btnShift, "shift_btn_tip");
+            lblShiftHow.Text = L.T("shift_how");
+            lblShiftScope.Text = L.T("shift_scope");
+            btnShiftThis.Content = L.T("shift_this"); Tip(btnShiftThis, "shift_scope_tip");
+            btnShiftAll.Content = L.T("shift_all"); Tip(btnShiftAll, "shift_scope_tip");
+            btnUndo.Content = L.T("undo");
+            btnRedo.Content = L.T("redo");
             btnProgress.Content = L.T("progress"); Tip(btnProgress, "progress_tip");
             btnFull.Content = L.T("full"); Tip(btnFull, "full_tip");
         }
@@ -2009,6 +2118,7 @@ namespace DoujinViewer
             bs = saved != null
                 ? saved.Clone()
                 : new BookSettings { Dir = config.DefaultDir, Mode = config.DefaultMode, Page = 0 };
+            undoStack.Clear(); redoStack.Clear(); lastNudgeTarget = null;
             Title = Path.GetFileNameWithoutExtension(path) + " - DoujinViewer";
             libraryView.Visibility = Visibility.Collapsed;
             viewerView.Visibility = Visibility.Visible;
@@ -2217,6 +2327,7 @@ namespace DoujinViewer
             {
                 spreadView.Set(1, a, Aspect(sp[0]), null, 1, 0);
                 spreadView.SetOffsets(bs.GetOff(sp[0]), new Vector(), adjustPage == sp[0] ? 0 : -1);
+                UpdateShiftButtons();
                 return;
             }
             BitmapSource b = Get(sp[1]);
@@ -2224,7 +2335,8 @@ namespace DoujinViewer
             int lp = bs.Dir == 0 ? sp[1] : sp[0], rp = bs.Dir == 0 ? sp[0] : sp[1];
             if (bs.Dir == 0) spreadView.Set(2, b, Aspect(sp[1]), a, Aspect(sp[0]), sr); // 右開き: 若いページが右
             else spreadView.Set(2, a, Aspect(sp[0]), b, Aspect(sp[1]), sr);
-            spreadView.SetOffsets(bs.GetOff(lp), bs.GetOff(rp), adjustPage == lp ? 0 : adjustPage == rp ? 1 : -1);
+            spreadView.SetOffsets(bs.Side[0] + bs.GetOff(lp), bs.Side[1] + bs.GetOff(rp), adjustPage == lp ? 0 : adjustPage == rp ? 1 : -1);
+            UpdateShiftButtons();
         }
 
         BitmapSource Get(int page)
@@ -2256,13 +2368,130 @@ namespace DoujinViewer
             return sp[0];
         }
 
-        void SetOffset(int page, Vector v, bool save)
+        // 表示中の2ページの見開きで、そのページが画面の左 (0) か右 (1) か。それ以外は -1
+        int ScreenSide(int page)
+        {
+            if (src == null || spreads.Count == 0) return -1;
+            var sp = spreads[spreadIdx];
+            if (sp.Length != 2) return -1;
+            int i = Array.IndexOf(sp, page);
+            if (i < 0) return -1;
+            return (i == 0) == (bs.Dir == 0) ? 1 : 0; // 右開きでは若いページが右
+        }
+
+        // 「すべての見開き」なら画面の左右どちらかの共通のずれを、そうでなければそのページだけのずれを動かす
+        int ShiftSide(int page) { return config.ShiftAll ? ScreenSide(page) : -1; }
+
+        Vector ShiftValue(int page)
+        {
+            int side = ShiftSide(page);
+            return side >= 0 ? bs.Side[side] : bs.GetOff(page);
+        }
+
+        void SetShift(int page, Vector v, bool save)
         {
             if (bs == null || page < 0) return;
             v = new Vector(Math.Max(-0.5, Math.Min(0.5, v.X)), Math.Max(-0.5, Math.Min(0.5, v.Y)));
-            if (Math.Abs(v.X) < 1e-6 && Math.Abs(v.Y) < 1e-6) bs.Off.Remove(page); else bs.Off[page] = v;
+            bool zero = Math.Abs(v.X) < 1e-6 && Math.Abs(v.Y) < 1e-6;
+            int side = ShiftSide(page);
+            if (side >= 0) bs.Side[side] = zero ? new Vector() : v;
+            else if (zero) bs.Off.Remove(page);
+            else bs.Off[page] = v;
             UpdateView();
             if (save) SaveBookSettings();
+        }
+
+        int CurrentPage() { return (src != null && spreads.Count > 0) ? spreads[spreadIdx][0] : bs.Page; }
+
+        ShiftState Snapshot(bool full)
+        {
+            return new ShiftState
+            {
+                Off = new Dictionary<int, Vector>(bs.Off),
+                Side = new[] { bs.Side[0], bs.Side[1] },
+                Page = CurrentPage(),
+                Full = full ? bs.Clone() : null,
+            };
+        }
+
+        // ずらしを変える直前に呼ぶ
+        void PushUndo(bool full = false)
+        {
+            if (bs == null) return;
+            undoStack.Add(Snapshot(full));
+            if (undoStack.Count > 200) undoStack.RemoveAt(0);
+            redoStack.Clear();
+            UpdateShiftButtons();
+        }
+
+        void UndoShift(bool undo)
+        {
+            if (bs == null) return;
+            var from = undo ? undoStack : redoStack;
+            var to = undo ? redoStack : undoStack;
+            if (from.Count == 0) return;
+            var st = from[from.Count - 1];
+            from.RemoveAt(from.Count - 1);
+            var cur = Snapshot(st.Full != null);
+            cur.Page = st.Page;
+            to.Add(cur);
+            lastNudgeTarget = null;
+            adjustPage = -1;
+            bs.Off = new Dictionary<int, Vector>(st.Off);
+            bs.Side = new[] { st.Side[0], st.Side[1] };
+            if (st.Full != null)
+            {
+                bs.Dir = st.Full.Dir; bs.Mode = st.Full.Mode;
+                bs.Rot = new Dictionary<int, int>(st.Full.Rot);
+                bs.SRot = new Dictionary<int, int>(st.Full.SRot);
+            }
+            SaveBookSettings();
+            UpdateButtons();
+            if (src == null) { UpdateShiftButtons(); return; }
+            if (st.Full != null) BuildSpreads();
+            // 変更したページが見えていなければ、そのページへ移る
+            int k = FindSpread(Math.Max(0, Math.Min(st.Page, src.Count - 1)));
+            if (st.Full != null || k != spreadIdx) { spreadIdx = k; ShowSpread(); }
+            else UpdateView();
+        }
+
+        void UpdateShiftButtons()
+        {
+            btnUndo.IsEnabled = undoStack.Count > 0;
+            btnRedo.IsEnabled = redoStack.Count > 0;
+            btnResetShift.IsEnabled = bs != null && bs.HasShift;
+            btnShiftThis.Tag = config.ShiftAll ? null : "on";
+            btnShiftAll.Tag = config.ShiftAll ? "on" : null;
+        }
+
+        void SetShiftAll(bool all)
+        {
+            config.ShiftAll = all;
+            config.Save();
+            lastNudgeTarget = null;
+            UpdateShiftButtons();
+        }
+
+        // ページのずらしだけを解除する
+        void ResetShifts()
+        {
+            if (bs == null || !bs.HasShift) return;
+            PushUndo();
+            bs.Off.Clear();
+            bs.Side = new Vector[2];
+            adjustPage = -1;
+            SaveBookSettings();
+            UpdateView();
+            UpdateShiftButtons();
+        }
+
+        bool BarPopupOpen { get { return shiftPopup.IsOpen || resetPopup.IsOpen; } }
+
+        void WirePopup(Button b, Popup p)
+        {
+            bool wasOpen = false;
+            b.PreviewMouseLeftButtonDown += (s, e) => { wasOpen = p.IsOpen; };
+            b.Click += (s, e) => { UpdateShiftButtons(); p.IsOpen = !wasOpen; wasOpen = false; };
         }
 
         // 調整中のページを矢印キーで 1px (Shift で 10px) ずらす
@@ -2282,7 +2511,13 @@ namespace DoujinViewer
             double h = spreadView.PageHeight;
             if (h <= 0) return true;
             var v = spreadView.ToLocal(new Vector(dx * step, dy * step));
-            SetOffset(adjustPage, bs.GetOff(adjustPage) + new Vector(v.X / h, v.Y / h), true);
+            // 同じページを続けて動かした分は、取り消しの1回にまとめる
+            int side = ShiftSide(adjustPage);
+            string target = side >= 0 ? "side" + side : "page" + adjustPage;
+            if (target != lastNudgeTarget || (DateTime.Now - lastNudgeTime).TotalSeconds > 1.5) PushUndo();
+            lastNudgeTarget = target;
+            lastNudgeTime = DateTime.Now;
+            SetShift(adjustPage, ShiftValue(adjustPage) + new Vector(v.X / h, v.Y / h), true);
             return true;
         }
 
@@ -2302,9 +2537,12 @@ namespace DoujinViewer
         void ResetView()
         {
             if (bs == null) return;
-            int page = (src != null && spreads.Count > 0) ? spreads[spreadIdx][0] : bs.Page;
+            int page = CurrentPage();
+            PushUndo(true);
+            lastNudgeTarget = null;
             bs.Dir = 0; bs.Mode = 2;
             bs.Rot.Clear(); bs.SRot.Clear(); bs.Off.Clear();
+            bs.Side = new Vector[2];
             adjustPage = -1;
             SaveBookSettings();
             UpdateButtons();
@@ -2418,8 +2656,12 @@ namespace DoujinViewer
             mk(L.T("rotate_page_cw"), false, () => RotatePage(RotateTarget(), 1));
             mk(L.T("rotate_page_ccw"), false, () => RotatePage(RotateTarget(), -1));
             int hp = RotateTarget();
-            if (hp >= 0 && bs != null && bs.Off.ContainsKey(hp)) mk(L.T("offset_reset"), false, () => { adjustPage = -1; SetOffset(hp, new Vector(), true); });
-            mk(L.T("reset"), false, ResetView);
+            if (hp >= 0 && bs != null && bs.Off.ContainsKey(hp))
+                mk(L.T("offset_reset"), false, () => { PushUndo(); adjustPage = -1; bs.Off.Remove(hp); SaveBookSettings(); UpdateView(); });
+            mk(L.T("undo"), false, () => UndoShift(true)).IsEnabled = undoStack.Count > 0;
+            mk(L.T("redo"), false, () => UndoShift(false)).IsEnabled = redoStack.Count > 0;
+            mk(L.T("reset_shift"), false, ResetShifts).IsEnabled = bs != null && bs.HasShift;
+            mk(L.T("reset_all"), false, ResetView);
             cm.Items.Add(new Separator());
             mk(L.T("progress"), config.ShowProgress, ToggleProgress);
             mk(L.T("full"), fullScreen, ToggleFullScreen);
@@ -2460,7 +2702,7 @@ namespace DoujinViewer
             lastMouse = p;
             Mouse.OverrideCursor = null;
             cursorTimer.Stop(); cursorTimer.Start();
-            if (p.Y > viewerView.ActualHeight - 110 || bar.IsMouseOver)
+            if (p.Y > viewerView.ActualHeight - 110 || bar.IsMouseOver || BarPopupOpen)
             {
                 bar.Visibility = Visibility.Visible;
                 barTimer.Stop();
@@ -2480,6 +2722,12 @@ namespace DoujinViewer
                 bool rtl = bs == null || bs.Dir == 0;
                 bool handled = true;
                 if (key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Alt) != 0) { ToggleFullScreen(); e.Handled = true; return; }
+                if ((Keyboard.Modifiers & ModifierKeys.Control) != 0 && (key == Key.Z || key == Key.Y))
+                {
+                    bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+                    UndoShift(key == Key.Z && !shift);
+                    e.Handled = true; return;
+                }
                 if (NudgeSelected(key)) { e.Handled = true; return; }
                 if (key == Key.Escape && adjustPage >= 0) { adjustPage = -1; UpdateView(); e.Handled = true; return; }
                 switch (key)
